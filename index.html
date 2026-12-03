@@ -82,6 +82,8 @@ input[type=password]{width:100%;padding:11px 12px;border:1px solid var(--linha-f
   letter-spacing:-.02em;margin:0 0 6px;text-wrap:balance}
 .intro p{margin:0 0 22px;color:var(--tinta-2);font-size:14.5px;max-width:52ch}
 .campos{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:26px}
+.campos > *{min-width:0}
+input[type=date]{min-width:0;max-width:100%}
 label.campo{display:block}
 label.campo span{display:block;font-size:11px;letter-spacing:.09em;text-transform:uppercase;
   color:var(--tinta-3);margin-bottom:5px;font-weight:500}
@@ -259,6 +261,12 @@ const guardar = (k, v) => { try{ localStorage.setItem(k, JSON.stringify(v)); }ca
 let secAtual = null, extras = [], valores = {}, filtro = false, busca = '', gravarTimer = null;
 let porEnviar = ler('inv.fila', []);      // contagens fechadas que ainda não chegaram ao Drive
 let historico = ler('inv.historico', []); // últimas contagens enviadas com sucesso
+/* O que o telemóvel guardou pode vir torto (uma versão antiga da app, o
+   armazenamento cheio, um envio interrompido). Uma entrada assim fazia o ecrã
+   inicial falhar sem aviso — ficava em branco, sem armazéns (03-12-2026). */
+if(!Array.isArray(porEnviar)) porEnviar = [];
+if(!Array.isArray(historico)) historico = [];
+historico = historico.filter(c => c && typeof c.armazem === 'string' && typeof c.seccao === 'string');
 
 /* ---------- parcelas: "10+12" -> 22 ---------- */
 function soma(txt){
@@ -284,7 +292,7 @@ $('#inContador').addEventListener('input', e => guardar('inv.contador', e.target
 function mostraApp(){
   $('#ecraEntrada').classList.add('oculto');
   $('#ecraInicio').classList.remove('oculto');
-  desenhaCasas(); desenhaHistorico();
+  desenhaInicio();
   if(porEnviar.length) enviaFila();
 }
 async function verificaPasse(p){
@@ -320,9 +328,32 @@ async function tentaEntrar(){
 }
 $('#btEntrar').addEventListener('click', tentaEntrar);
 $('#inPass').addEventListener('keydown', e => { if(e.key === 'Enter') tentaEntrar(); });
-if(ler('inv.passe','')) mostraApp(); else setTimeout(() => $('#inPass').focus(), 150);
 
 /* ---------- ecrã 1 ---------- */
+/* Se alguma coisa falhar ao desenhar o ecrã inicial, diz-se — com o erro à
+   vista, para se saber o que foi, e um botão para recarregar. */
+function mostraFalha(onde, e){
+  const msg = String((e && (e.message || e)) || 'erro desconhecido').replace(/</g, '&lt;');
+  $('#casas').innerHTML = `<div class="aviso">Não consegui mostrar os armazéns (${onde}: ${msg}).
+    <br><br><button class="bt" type="button" id="btRecarrega">Recarregar a app</button></div>`;
+  const b = $('#btRecarrega'); if(b) b.addEventListener('click', () => location.reload());
+}
+function desenhaInicio(){
+  try{ desenhaCasas(); }catch(e){ mostraFalha('armazéns', e); }
+  try{ desenhaHistorico(); }catch(e){}
+}
+/* iPhone, app aberta do ecrã principal: ao voltar do segundo plano a página
+   às vezes regressa sem parte do conteúdo. Ecrã inicial à vista e sem
+   armazéns é sempre um engano — desenha-se outra vez. */
+function confereInicio(){
+  if(!$('#ecraInicio').classList.contains('oculto') && !document.querySelector('#casas .casa, #casas .aviso')) desenhaInicio();
+}
+window.addEventListener('pageshow', confereInicio);
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') confereInicio(); });
+window.addEventListener('error', e => {
+  if(!$('#ecraInicio').classList.contains('oculto') && !document.querySelector('#casas .casa'))
+    mostraFalha('arranque', e.error || e.message);
+});
 function desenhaCasas(){
   const casas = [];
   CATALOGO.forEach(s => { if(!casas.includes(s.armazem)) casas.push(s.armazem); });
@@ -347,7 +378,11 @@ function desenhaCasas(){
     </div>`).join('');
   document.querySelectorAll('.sec').forEach(b => b.addEventListener('click', () => abre(b.dataset.arm, b.dataset.sec)));
 }
-const dataPT = d => String(d||'').split('-').reverse().join('/');
+/* function e não const: é chamada pelo desenho dos armazéns, que pode correr
+   antes desta linha. Como const, com histórico no telemóvel (o mês seguinte a
+   um inventário) dava «Cannot access 'dataPT' before initialization» e o ecrã
+   inicial ficava em branco — corrigido a 03-12-2026. */
+function dataPT(d){ return String(d||'').split('-').reverse().join('/'); }
 
 function desenhaHistorico(){
   const linhas = porEnviar.map(c => ({c, pendente:true})).concat(historico.slice(0,6).map(c => ({c, pendente:false})));
@@ -600,7 +635,7 @@ function voltaInicio(){
   $('#titulo').innerHTML = 'Inventário do Grupo<small>Adega do Leo · Cais 56 · Moscatel</small>';
   $('#barra').style.width = '0';
   window.scrollTo(0,0);
-  desenhaCasas(); desenhaHistorico();
+  desenhaInicio();
 }
 $('#busca').addEventListener('input', e => { busca = e.target.value; desenhaLista(); });
 $('#btFiltro').addEventListener('click', () => {
@@ -618,6 +653,11 @@ if(!CONFIG.url || CONFIG.url.indexOf('__URL') === 0){
   a.textContent = 'Esta app ainda não está ligada à folha do Drive. Pode contar e usar “Copiar”, mas o envio automático só funciona depois de a ligação estar feita.';
   a.classList.remove('oculto');
 }
+
+/* ---------- arranque ----------
+   No fim de propósito: só depois de todas as funções e constantes existirem.
+   Estava a meio do ficheiro e corria antes de parte do código estar definida. */
+if(ler('inv.passe','')) mostraApp(); else setTimeout(() => $('#inPass').focus(), 150);
 
 </script>
 </body>
